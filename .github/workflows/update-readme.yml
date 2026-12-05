@@ -1,16 +1,6 @@
 name: README TODO updater launcher
 
-on:
-  workflow_dispatch:
-    inputs:
-      apply:
-        description: Apply the generated README update
-        required: true
-        default: "false"
-        type: choice
-        options:
-          - "false"
-          - "true"
+on: [workflow_dispatch]
 
 permissions:
   contents: write
@@ -31,16 +21,7 @@ jobs:
       - name: Run the dev updater
         env:
           APPLY: ${{ inputs.apply }}
-        run: |
-          python - <<'PY'
-from pathlib import Path
-import re
-workflow = Path('.github/workflows/update-readme.yml').read_text(encoding='utf-8')
-match = re.search(r"python - <<'PY'\n(.*)\nPY\n", workflow, re.S)
-if not match:
-    raise RuntimeError('Could not locate the updater script')
-exec(compile(match.group(1), '<dev-updater>', 'exec'))
-PY
+        run: python .github/update_readme.py
 
       - name: Commit and push
         if: ${{ inputs.apply == 'true' }}
