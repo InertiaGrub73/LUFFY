@@ -10,6 +10,7 @@ import tokenize
 APPLY = os.environ.get('APPLY', 'false').lower() == 'true'
 MARKER = '### 📝 Complete TODO List'
 NEXT_HEADING = '\n## 🤝 Contributing'
+EXPECTED_CHANGED = {'luffy/deepscaler/utils.py', 'luffy/verl/verl/protocol.py'}
 
 
 def command_output(args):
@@ -76,10 +77,10 @@ def parse_baseline(section):
     return result
 
 
-def print_entries(label, entries):
+def print_relevant(label, entries):
     print(f'{label}: {len(entries)} TODO entries')
     for entry in entries:
-        if entry[0] in ('luffy/deepscaler/utils.py', 'luffy/verl/verl/protocol.py'):
+        if entry[0] in EXPECTED_CHANGED:
             print('  ' + entry_line(entry))
 
 
@@ -95,27 +96,33 @@ baseline = parse_baseline(old_section)
 main_entries = entries_for_tree('FETCH_HEAD')
 dev_entries = entries_for_tree()
 
-print_entries('Main scan', main_entries)
-print_entries('Dev scan', dev_entries)
+print_relevant('Main scan', main_entries)
+print_relevant('Dev scan', dev_entries)
 print(f'Baseline README entries: {len(baseline)}')
 
-if main_entries != baseline:
-    print('ERROR: generated main TODO list does not match the baseline README list')
-    baseline_lines = [entry_line(entry) for entry in baseline]
-    main_lines = [entry_line(entry) for entry in main_entries]
-    print('\n'.join(list(difflib.unified_diff(baseline_lines, main_lines, fromfile='README baseline', tofile='main scan', lineterm=''))[:300]))
+changed_paths = {path for path in command_output(['git', 'diff', '--name-only', 'FETCH_HEAD', 'HEAD']).splitlines() if path.endswith('.py') and not path.startswith('.github/')}
+print('Main-to-dev Python changes: ' + ', '.join(sorted(changed_paths)))
+if changed_paths != EXPECTED_CHANGED:
+    print('ERROR: unexpected main-to-dev Python change set')
     raise SystemExit(1)
 
-main_keys = {(path, message) for path, line, message in main_entries}
-dev_keys = {(path, message) for path, line, message in dev_entries}
-removed = [entry for entry in main_entries if (entry[0], entry[2]) not in dev_keys]
-added = [entry for entry in dev_entries if (entry[0], entry[2]) not in main_keys]
+# Keep the baseline exactly for files not changed from main to dev. For the
+# changed files, replace their entries with the TODO comments in dev. This
+# avoids importing unrelated pre-existing differences between the baseline
+# README and a fresh scan of main.
+final_entries = [entry for entry in baseline if entry[0] not in changed_paths]
+final_entries.extend(entry for entry in dev_entries if entry[0] in changed_paths)
+final_entries = sorted(final_entries, key=lambda entry: (entry[0], entry[1]))
+
+baseline_keys = {(path, message): line for path, line, message in baseline}
+final_keys = {(path, message): line for path, line, message in final_entries}
+removed = [entry for entry in baseline if (entry[0], entry[2]) not in final_keys]
+added = [entry for entry in final_entries if (entry[0], entry[2]) not in baseline_keys]
 line_updates = []
-dev_by_key = {(path, message): line for path, line, message in dev_entries}
-for path, old_line, message in main_entries:
+for path, old_line, message in baseline:
     key = (path, message)
-    if key in dev_by_key and dev_by_key[key] != old_line:
-        line_updates.append((path, old_line, dev_by_key[key], message))
+    if key in final_keys and final_keys[key] != old_line:
+        line_updates.append((path, old_line, final_keys[key], message))
 print('Removed entries:')
 for entry in removed:
     print('  ' + entry_line(entry))
@@ -126,11 +133,11 @@ print('Line updates:')
 for path, old_line, new_line, message in line_updates:
     print(f'  {path}:{old_line} -> {new_line} - {message}')
 
-new_section = MARKER + '\n\n' + '\n'.join(entry_line(entry) for entry in dev_entries) + '\n'
+new_section = MARKER + '\n\n' + '\n'.join(entry_line(entry) for entry in final_entries) + '\n'
 new_readme = prefix + new_section + suffix
 Path('/tmp/README.updated.md').write_text(new_readme, encoding='utf-8')
 print(f'Updated README SHA256: {hashlib.sha256(new_readme.encode("utf-8")).hexdigest()}')
-print(f'Baseline count {len(baseline)}; dev count {len(dev_entries)}; removed {len(removed)}; added {len(added)}; line updates {len(line_updates)}')
+print(f'Baseline count {len(baseline)}; final count {len(final_entries)}; removed {len(removed)}; added {len(added)}; line updates {len(line_updates)}')
 
 if APPLY:
     with open('README.md', 'w', encoding='utf-8', newline='') as handle:
