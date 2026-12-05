@@ -1,6 +1,16 @@
 name: README TODO updater launcher
 
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the generated README update
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: write
